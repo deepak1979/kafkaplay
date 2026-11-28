@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "insurance.life.quote-requested.v1",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "event_type": {
+      "type": "string"
+    },
+    "event_version": {
+      "type": "integer"
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source_system": {
+      "type": "string"
+    },
+    "lob": {
+      "type": "string",
+      "enum": [
+        "liability",
+        "life",
+        "property"
+      ]
+    },
+    "correlation_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "data_classification": {
+      "type": "string",
+      "enum": [
+        "Public",
+        "Internal",
+        "Confidential",
+        "Restricted"
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "quote_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "customer": {
+          "type": "object",
+          "properties": {
+            "full_name": {
+              "type": "string"
+            },
+            "email": {
+              "type": "string",
+              "format": "email"
+            },
+            "phone": {
+              "type": "string"
+            },
+            "date_of_birth": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "required": [
+            "full_name"
+          ]
+        },
+        "broker": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "full_name": {
+              "type": "string"
+            },
+            "email": {
+              "type": "string",
+              "format": "email"
+            }
+          }
+        },
+        "lob_detail": {
+          "type": "object",
+          "properties": {
+            "sum_assured": {
+              "type": "number"
+            },
+            "term_years": {
+              "type": "integer"
+            },
+            "smoker": {
+              "type": "boolean"
+            },
+            "beneficiary_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sum_assured",
+            "term_years",
+            "smoker",
+            "beneficiary_name"
+          ],
+          "additionalProperties": false
+        },
+        "requested_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  },
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "occurred_at",
+    "source_system",
+    "lob",
+    "correlation_id",
+    "payload"
+  ],
+  "additionalProperties": false
+}

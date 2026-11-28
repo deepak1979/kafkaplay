@@ -1,0 +1,46 @@
+# Secrets - never commit
+backend/.env
+.env
+
+# Python
+backend/.venv/
+**/__pycache__/
+*.pyc
+
+# Node / Angular
+frontend/node_modules/
+frontend/.angular/
+
+# Extracted third-party distributions / downloads (huge binaries, not our code)
+kafka/
+apicurio/
+bore.zip
+bore_bin/
+*.tgz
+*.tgz.sha512
+*.zip
+
+# Runtime data / logs generated while running the demo locally
+kafka-logs/
+*.out.log
+*.err.log
+cluster_id.txt
+release_meta.json
+serveo.pid
+
+# Tunnel tool debug artifacts (ngrok/lhr/serveo) - not part of the app
+ngrok.out.log
+ngrok.err.log
+lhr.out.log
+lhr.err.log
+serveo.out.log
+serveo.err.log
+
+# Local Claude Code project settings (machine/session specific)
+.claude/
+backend/.claude/
+
+# Ad-hoc debug/scratch scripts and captured responses from this session
+backend/old_resp.json
+compat_test_old.json
+old_resp.json

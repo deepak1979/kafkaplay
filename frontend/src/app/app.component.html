@@ -1,0 +1,666 @@
+<div class="page">
+  <header class="header">
+    <h1>Kafkaplay — Insurance Event Streaming Demo</h1>
+    <p class="subtitle">
+      Layer 1 Front Office &rarr; Kafka (governed, schema-registered) &rarr; Layer 2 Pricing Engine &rarr; Kafka
+      &rarr; Layer 3 Policy Engine / Claims Engine / Payment Engine &rarr; SQL Server
+    </p>
+  </header>
+
+  <nav class="tabs">
+    <button [class.active]="activeTab === 'operations'" (click)="setActiveTab('operations')">Operations</button>
+    <button [class.active]="activeTab === 'batch'" (click)="setActiveTab('batch')">Batch Generator</button>
+    <button [class.active]="activeTab === 'schemas'" (click)="setActiveTab('schemas')">Schema Registry</button>
+    <button [class.active]="activeTab === 'mart'" (click)="setActiveTab('mart')">RT Operations DB</button>
+    <button [class.active]="activeTab === 'uk'" (click)="setActiveTab('uk')">UK Entity (Liability)</button>
+    <button [class.active]="activeTab === 'de'" (click)="setActiveTab('de')">Germany Entity (Life)</button>
+    <button [class.active]="activeTab === 'be'" (click)="setActiveTab('be')">Belgium Entity (Property)</button>
+  </nav>
+
+  <main class="grid" *ngIf="activeTab === 'operations'">
+    <section class="col forms">
+      <div class="card">
+        <h2>New Quote</h2>
+        <label>Line of business</label>
+        <select [(ngModel)]="selectedLob" (ngModelChange)="onLobChange($event)">
+          <option *ngFor="let l of lobs" [value]="l">{{ l }}</option>
+        </select>
+
+        <h3>Customer</h3>
+        <label>Full name</label>
+        <input [(ngModel)]="customer.full_name" placeholder="Jane Doe" />
+        <label>Email</label>
+        <input [(ngModel)]="customer.email" placeholder="jane@example.com" />
+        <label>Phone</label>
+        <input [(ngModel)]="customer.phone" placeholder="555-0100" />
+        <label *ngIf="selectedLob === 'life'">Date of birth</label>
+        <input *ngIf="selectedLob === 'life'" type="date" [(ngModel)]="customer.date_of_birth" />
+
+        <label class="checkbox-row">
+          <input type="checkbox" [(ngModel)]="includeBroker" />
+          Submitted via broker
+        </label>
+        <ng-container *ngIf="includeBroker">
+          <label>Broker name</label>
+          <input [(ngModel)]="broker.full_name" placeholder="Broker name" />
+          <label>Broker email</label>
+          <input [(ngModel)]="broker.email" placeholder="broker@example.com" />
+        </ng-container>
+
+        <h3>{{ selectedLob }} details</h3>
+        <ng-container *ngFor="let field of lobFields | keyvalue">
+          <label>{{ field.key }}</label>
+          <input
+            *ngIf="fieldType(field.key) !== 'checkbox'"
+            [type]="fieldType(field.key)"
+            [(ngModel)]="lobDetail[field.key]"
+          />
+          <input
+            *ngIf="fieldType(field.key) === 'checkbox'"
+            type="checkbox"
+            [(ngModel)]="lobDetail[field.key]"
+          />
+        </ng-container>
+
+        <button (click)="submitQuote()" [disabled]="quoteSubmitting">Submit Quote</button>
+        <p class="result" *ngIf="quoteResultMessage">{{ quoteResultMessage }}</p>
+      </div>
+
+      <div class="card">
+        <h2>New Claim (existing policy)</h2>
+        <label>Policy</label>
+        <select [(ngModel)]="claimForm.policy_id">
+          <option value="" disabled>Select a bound policy</option>
+          <option *ngFor="let p of policies" [value]="p.policy_id">
+            {{ p.policy_number }} — {{ p.lob }} — {{ p.customer_name }}
+          </option>
+        </select>
+        <label>Claim amount</label>
+        <input type="number" [(ngModel)]="claimForm.claim_amount" placeholder="15000" />
+        <label>Description</label>
+        <input [(ngModel)]="claimForm.description" placeholder="What happened" />
+        <label>Incident date</label>
+        <input type="date" [(ngModel)]="claimForm.incident_date" />
+
+        <button (click)="submitClaim()" [disabled]="claimSubmitting || !claimForm.policy_id">Submit Claim</button>
+        <p class="result" *ngIf="claimResultMessage">{{ claimResultMessage }}</p>
+      </div>
+    </section>
+
+    <section class="col tables">
+      <div class="card">
+        <h2>Quotes</h2>
+        <table>
+          <thead>
+            <tr><th>LOB</th><th>Customer</th><th>Status</th><th>Premium</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let q of quotes; trackBy: trackByQuoteId">
+              <td>{{ q.lob }}</td>
+              <td>{{ q.customer_name }}</td>
+              <td><span class="badge" [ngClass]="statusClass(q.status)">{{ q.status }}</span></td>
+              <td>{{ q.premium_amount != null ? (q.premium_amount | number: '1.2-2') + ' ' + q.currency : '—' }}</td>
+              <td><a href="javascript:void(0)" (click)="showLineage(q.quote_id)">trace</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Policies</h2>
+        <table>
+          <thead>
+            <tr><th>Policy #</th><th>LOB</th><th>Customer</th><th>Status</th><th>Premium</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let p of policies; trackBy: trackByPolicyId">
+              <td>{{ p.policy_number }}</td>
+              <td>{{ p.lob }}</td>
+              <td>{{ p.customer_name }}</td>
+              <td><span class="badge" [ngClass]="statusClass(p.status)">{{ p.status }}</span></td>
+              <td>{{ p.premium_amount | number: '1.2-2' }} {{ p.currency }}</td>
+              <td><a href="javascript:void(0)" (click)="showLineage(p.correlation_id)">trace</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Claims</h2>
+        <table>
+          <thead>
+            <tr><th>Claim #</th><th>Policy</th><th>LOB</th><th>Status</th><th>Amount</th><th>Approved</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let c of claims; trackBy: trackByClaimId">
+              <td>{{ c.claim_number }}</td>
+              <td>{{ c.policy_number }}</td>
+              <td>{{ c.lob }}</td>
+              <td><span class="badge" [ngClass]="statusClass(c.status)">{{ c.status }}</span></td>
+              <td>{{ c.claim_amount | number: '1.2-2' }}</td>
+              <td>{{ c.approved_amount != null ? (c.approved_amount | number: '1.2-2') : '—' }}</td>
+              <td><a href="javascript:void(0)" (click)="showLineage(c.claim_id)">trace</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Payments</h2>
+        <table>
+          <thead>
+            <tr><th>Claim #</th><th>LOB</th><th>Amount</th><th>Method</th><th>Status</th><th>Paid At</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let p of payments; trackBy: trackByPaymentId">
+              <td>{{ p.claim_number }}</td>
+              <td>{{ p.lob }}</td>
+              <td>{{ p.amount | number: '1.2-2' }}</td>
+              <td>{{ p.payment_method }}</td>
+              <td><span class="badge" [ngClass]="statusClass(p.status)">{{ p.status }}</span></td>
+              <td class="mono">{{ p.paid_at }}</td>
+              <td><a href="javascript:void(0)" (click)="showLineage(p.correlation_id)">trace</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="col lineage" #lineageSection>
+      <div class="card">
+        <div class="lineage-header">
+          <h2>Kafka Event Lineage {{ selectedCorrelationId ? '(filtered)' : '(recent, all topics)' }}</h2>
+          <button *ngIf="selectedCorrelationId" (click)="clearLineageFilter()">Show all</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Topic</th><th>Event type</th><th>Schema ID</th><th>Partition/Offset</th><th>Consumer</th><th>Occurred</th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let e of events; trackBy: trackByEventId">
+              <td class="mono">{{ e.topic }}</td>
+              <td>{{ e.event_type }}</td>
+              <td class="mono">{{ e.schema_id }}</td>
+              <td class="mono">{{ e.kafka_partition }}/{{ e.kafka_offset }}</td>
+              <td>{{ e.consumer_name }}</td>
+              <td>{{ e.occurred_at }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <main class="grid batch-grid" *ngIf="activeTab === 'batch'">
+    <section class="col batch-forms">
+      <div class="card">
+        <h2>Batch Quotes</h2>
+        <p class="hint">Generates fresh-vs-existing <strong>customers</strong>, each submitted as a real quote.</p>
+        <label>How many</label>
+        <input type="number" [(ngModel)]="batchForms.quote.count" min="1" max="500" />
+        <label>% to existing customers</label>
+        <select [(ngModel)]="batchForms.quote.existing_pct">
+          <option *ngFor="let p of existingPctOptions" [value]="p">{{ p }}%</option>
+        </select>
+        <label>Line of business</label>
+        <select [(ngModel)]="batchForms.quote.lob">
+          <option *ngFor="let l of lobFilterOptions" [value]="l">{{ l }}</option>
+        </select>
+        <button (click)="runBatch('quote')" [disabled]="batchSubmitting.quote">Run batch</button>
+        <p class="result" *ngIf="batchResultMessage.quote">{{ batchResultMessage.quote }}</p>
+      </div>
+
+      <div class="card">
+        <h2>Batch Policies</h2>
+        <p class="hint">
+          % go to customers who <strong>already hold a bound policy</strong> (cross-sell), rest are first-time
+          policyholders.
+        </p>
+        <label>How many</label>
+        <input type="number" [(ngModel)]="batchForms.policy.count" min="1" max="500" />
+        <label>% to existing policyholders</label>
+        <select [(ngModel)]="batchForms.policy.existing_pct">
+          <option *ngFor="let p of existingPctOptions" [value]="p">{{ p }}%</option>
+        </select>
+        <label>Line of business</label>
+        <select [(ngModel)]="batchForms.policy.lob">
+          <option *ngFor="let l of lobFilterOptions" [value]="l">{{ l }}</option>
+        </select>
+        <button (click)="runBatch('policy')" [disabled]="batchSubmitting.policy">Run batch</button>
+        <p class="result" *ngIf="batchResultMessage.policy">{{ batchResultMessage.policy }}</p>
+      </div>
+
+      <div class="card">
+        <h2>Batch Claims</h2>
+        <p class="hint">
+          % go to policies that <strong>already have a claim</strong> (repeat claimants), rest are a policy's
+          first claim.
+        </p>
+        <label>How many</label>
+        <input type="number" [(ngModel)]="batchForms.claim.count" min="1" max="500" />
+        <label>% to policies with existing claims</label>
+        <select [(ngModel)]="batchForms.claim.existing_pct">
+          <option *ngFor="let p of existingPctOptions" [value]="p">{{ p }}%</option>
+        </select>
+        <label>Line of business</label>
+        <select [(ngModel)]="batchForms.claim.lob">
+          <option *ngFor="let l of lobFilterOptions" [value]="l">{{ l }}</option>
+        </select>
+        <button (click)="runBatch('claim')" [disabled]="batchSubmitting.claim">Run batch</button>
+        <p class="result" *ngIf="batchResultMessage.claim">{{ batchResultMessage.claim }}</p>
+      </div>
+    </section>
+
+    <section class="col">
+      <div class="card">
+        <h2>Batch Control Log</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Entity</th><th>LOB</th><th>Requested</th><th>Existing %</th><th>Submitted</th>
+              <th>Completed</th><th>Failed</th><th>Status</th><th>Started</th><th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let r of batchRuns; trackBy: trackByBatchId">
+              <td>{{ r.entity_type }}</td>
+              <td>{{ r.lob_filter }}</td>
+              <td>{{ r.requested_count }} ({{ r.existing_target_count }}E / {{ r.fresh_target_count }}F)</td>
+              <td>{{ r.existing_pct }}%</td>
+              <td>{{ r.submitted_count }}</td>
+              <td>{{ r.completed_count }}/{{ r.submitted_count }}</td>
+              <td>{{ r.failed_count }}</td>
+              <td><span class="badge" [ngClass]="batchStatusClass(r.status)">{{ r.status }}</span></td>
+              <td class="mono">{{ r.started_at }}</td>
+              <td class="mono">{{ r.notes }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <main class="grid schema-grid" *ngIf="activeTab === 'schemas'">
+    <section class="col">
+      <div class="card">
+        <h2>Registered Schemas (Apicurio, {{ schemas.length }})</h2>
+        <p class="hint" *ngIf="schemaLoadError">{{ schemaLoadError }}</p>
+        <table>
+          <thead>
+            <tr><th>LOB</th><th>Event type</th><th>Owner</th><th>Class.</th><th>Schema ID</th><th>Version</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr
+              *ngFor="let s of schemas; trackBy: trackBySubject"
+              [class.selected-row]="selectedSchema?.subject === s.subject"
+            >
+              <td>{{ s.lob }}</td>
+              <td>{{ s.event_type }}</td>
+              <td>{{ (s.governance?.business_owner || '—').split(' - ')[0] }}</td>
+              <td><span class="badge" [ngClass]="s.governance?.classification === 'Confidential' ? 'status-bad' : 'status-pending'">{{ s.governance?.classification || '—' }}</span></td>
+              <td class="mono">{{ s.schema_id }}</td>
+              <td class="mono">{{ s.version }}</td>
+              <td><a href="javascript:void(0)" (click)="selectSchema(s.subject)">view</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="col">
+      <div class="card" *ngIf="!selectedSchema">
+        <h2>Schema detail</h2>
+        <p class="hint">Click "view" on a schema to see its full JSON Schema definition here.</p>
+      </div>
+      <div class="card" *ngIf="selectedSchema">
+        <h2>{{ selectedSchema.subject }}</h2>
+        <p class="hint">
+          Schema ID <strong>{{ selectedSchema.schema_id }}</strong> &middot; version
+          <strong>{{ selectedSchema.version }}</strong> &middot; type {{ selectedSchema.schema_type }}
+        </p>
+
+        <ng-container *ngIf="selectedSchema.governance as gov">
+          <h3>Data Product Governance</h3>
+          <p class="hint">{{ gov.description }}</p>
+          <div class="kpi-row">
+            <div class="kpi-tile">
+              <div class="kpi-value gov-text">{{ gov.business_owner }}</div>
+              <div class="kpi-label">Business Owner</div>
+            </div>
+            <div class="kpi-tile">
+              <div class="kpi-value gov-text">{{ gov.technical_owner }}</div>
+              <div class="kpi-label">Technical Owner</div>
+            </div>
+            <div class="kpi-tile" [ngClass]="gov.classification === 'Confidential' ? 'bad' : 'pending'">
+              <div class="kpi-value gov-text">{{ gov.classification }}</div>
+              <div class="kpi-label">Classification</div>
+            </div>
+            <div class="kpi-tile">
+              <div class="kpi-value gov-text">{{ gov.compatibility_mode }}</div>
+              <div class="kpi-label">Compatibility</div>
+            </div>
+            <div class="kpi-tile">
+              <div class="kpi-value gov-text">{{ gov.retention_days }}d</div>
+              <div class="kpi-label">Retention</div>
+            </div>
+          </div>
+          <p class="hint" *ngIf="gov.pii_fields"><strong>PII fields:</strong> {{ gov.pii_fields }}</p>
+          <p class="hint"><strong>DQ rules applied:</strong> {{ gov.dq_rules_applied }}</p>
+        </ng-container>
+
+        <h3>JSON Schema</h3>
+        <pre class="schema-json">{{ selectedSchema.schema | json }}</pre>
+      </div>
+    </section>
+  </main>
+
+  <main class="grid mart-grid" *ngIf="activeTab === 'mart'">
+    <section class="col" style="grid-column: 1 / -1">
+      <div class="card filter-bar">
+        <div>
+          <label>Line of business</label>
+          <select [(ngModel)]="martLob" (ngModelChange)="loadMartData()">
+            <option *ngFor="let l of martFilters.lobs" [value]="l">{{ l }}</option>
+          </select>
+        </div>
+        <div>
+          <label>Year</label>
+          <select [(ngModel)]="martYear" (ngModelChange)="loadMartData()">
+            <option *ngFor="let y of martFilters.years" [value]="y">{{ y }}</option>
+          </select>
+        </div>
+        <div>
+          <label>Quarter</label>
+          <select [(ngModel)]="martQuarter" (ngModelChange)="loadMartData()">
+            <option *ngFor="let q of martFilters.quarters" [value]="q">{{ q === 'all' ? 'all' : 'Q' + q }}</option>
+          </select>
+        </div>
+        <span class="live-dot" title="Refreshing every 2 seconds">&#9679; LIVE</span>
+      </div>
+      <p class="hint" *ngIf="martLoadError">{{ martLoadError }}</p>
+    </section>
+
+    <section class="col" *ngIf="martKpis">
+      <div class="card">
+        <h2>Quotes</h2>
+        <div class="kpi-row">
+          <div class="kpi-tile">
+            <div class="kpi-value">{{ martKpis.quotes.total }}</div>
+            <div class="kpi-label">Total</div>
+          </div>
+          <div class="kpi-tile good">
+            <div class="kpi-value">{{ martKpis.quotes.bound }}</div>
+            <div class="kpi-label">Bound</div>
+          </div>
+          <div class="kpi-tile pending">
+            <div class="kpi-value">{{ martKpis.quotes.pending }}</div>
+            <div class="kpi-label">Pending</div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-value">{{ martKpis.quotes.conversion_rate_pct ?? '—' }}%</div>
+            <div class="kpi-label">Conversion</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Policies</h2>
+        <div class="kpi-row">
+          <div class="kpi-tile good">
+            <div class="kpi-value">{{ martKpis.policies.bound }}</div>
+            <div class="kpi-label">Bound Policies</div>
+          </div>
+          <div class="kpi-tile headline">
+            <div class="kpi-value">{{ martKpis.policies.gwp | number: '1.0-0' }}</div>
+            <div class="kpi-label">GWP (USD)</div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-value">{{ (martKpis.policies.avg_premium ?? 0) | number: '1.0-0' }}</div>
+            <div class="kpi-label">Avg Premium</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="col" *ngIf="martKpis">
+      <div class="card">
+        <h2>Claims</h2>
+        <div class="kpi-row">
+          <div class="kpi-tile pending">
+            <div class="kpi-value">{{ martKpis.claims.pending }}</div>
+            <div class="kpi-label">Pending</div>
+          </div>
+          <div class="kpi-tile good">
+            <div class="kpi-value">{{ martKpis.claims.approved }}</div>
+            <div class="kpi-label">Approved</div>
+          </div>
+          <div class="kpi-tile bad">
+            <div class="kpi-value">{{ martKpis.claims.rejected }}</div>
+            <div class="kpi-label">Rejected</div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-value">{{ martKpis.claims.rejection_rate_pct ?? '—' }}%</div>
+            <div class="kpi-label">Rejection Rate</div>
+          </div>
+          <div class="kpi-tile headline">
+            <div class="kpi-value">{{ martKpis.claims.incurred | number: '1.0-0' }}</div>
+            <div class="kpi-label">Incurred (USD)</div>
+          </div>
+          <div class="kpi-tile" [ngClass]="{ bad: (martKpis.loss_ratio_pct ?? 0) > 100 }">
+            <div class="kpi-value">{{ martKpis.loss_ratio_pct ?? '—' }}%</div>
+            <div class="kpi-label">Loss Ratio</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Payments</h2>
+        <div class="kpi-row">
+          <div class="kpi-tile good">
+            <div class="kpi-value">{{ martKpis.payments.paid_count }}</div>
+            <div class="kpi-label">Paid</div>
+          </div>
+          <div class="kpi-tile pending">
+            <div class="kpi-value">{{ martKpis.payments.pending_payment }}</div>
+            <div class="kpi-label">Pending Payment</div>
+          </div>
+          <div class="kpi-tile headline">
+            <div class="kpi-value">{{ martKpis.payments.total_paid | number: '1.0-0' }}</div>
+            <div class="kpi-label">Total Paid (USD)</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>GWP by Line of Business</h2>
+        <div class="bar-row" *ngFor="let g of gwpByLob">
+          <div class="bar-label">{{ g.lob }}</div>
+          <div class="bar-track">
+            <div class="bar-fill" [style.width.%]="gwpBarWidth(g.gwp)"></div>
+          </div>
+          <div class="bar-value">{{ g.gwp | number: '1.0-0' }}</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <ng-container *ngFor="let code of ['uk', 'de', 'be']">
+    <main class="grid mart-grid" *ngIf="activeTab === code">
+      <section class="col" style="grid-column: 1 / -1">
+        <div class="card filter-bar">
+          <div>
+            <label>Year</label>
+            <select [(ngModel)]="entityYear[code]" (ngModelChange)="loadEntityKpis(code)">
+              <option *ngFor="let y of entityFilters.years" [value]="y">{{ y }}</option>
+            </select>
+          </div>
+          <div>
+            <label>Quarter</label>
+            <select [(ngModel)]="entityQuarter[code]" (ngModelChange)="loadEntityKpis(code)">
+              <option *ngFor="let q of entityFilters.quarters" [value]="q">{{ q === 'all' ? 'all' : 'Q' + q }}</option>
+            </select>
+          </div>
+          <span class="live-dot" title="Refreshing every 2 seconds">&#9679; LIVE</span>
+        </div>
+        <p class="hint" *ngIf="entityLoadError[code]">{{ entityLoadError[code] }}</p>
+      </section>
+
+      <ng-container *ngIf="entityKpis[code] as ek">
+        <section class="col">
+          <div class="card">
+            <h2>{{ ek.entity_name }} — Quotes</h2>
+            <div class="kpi-row">
+              <div class="kpi-tile">
+                <div class="kpi-value">{{ ek.quotes.total }}</div>
+                <div class="kpi-label">Total</div>
+              </div>
+              <div class="kpi-tile good">
+                <div class="kpi-value">{{ ek.quotes.bound }}</div>
+                <div class="kpi-label">Bound</div>
+              </div>
+              <div class="kpi-tile pending">
+                <div class="kpi-value">{{ ek.quotes.pending }}</div>
+                <div class="kpi-label">Pending</div>
+              </div>
+              <div class="kpi-tile">
+                <div class="kpi-value">{{ ek.quotes.conversion_rate_pct ?? '—' }}%</div>
+                <div class="kpi-label">Conversion</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Policies</h2>
+            <div class="kpi-row">
+              <div class="kpi-tile good">
+                <div class="kpi-value">{{ ek.policies.bound }}</div>
+                <div class="kpi-label">Bound Policies</div>
+              </div>
+              <div class="kpi-tile headline">
+                <div class="kpi-value">{{ ek.policies.gwp | number: '1.0-0' }}</div>
+                <div class="kpi-label">GWP (USD)</div>
+              </div>
+              <div class="kpi-tile">
+                <div class="kpi-value">{{ (ek.policies.avg_premium ?? 0) | number: '1.0-0' }}</div>
+                <div class="kpi-label">Avg Premium</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="col">
+          <div class="card">
+            <h2>Claims</h2>
+            <div class="kpi-row">
+              <div class="kpi-tile pending">
+                <div class="kpi-value">{{ ek.claims.pending }}</div>
+                <div class="kpi-label">Pending</div>
+              </div>
+              <div class="kpi-tile good">
+                <div class="kpi-value">{{ ek.claims.approved }}</div>
+                <div class="kpi-label">Approved</div>
+              </div>
+              <div class="kpi-tile bad">
+                <div class="kpi-value">{{ ek.claims.rejected }}</div>
+                <div class="kpi-label">Rejected</div>
+              </div>
+              <div class="kpi-tile">
+                <div class="kpi-value">{{ ek.claims.rejection_rate_pct ?? '—' }}%</div>
+                <div class="kpi-label">Rejection Rate</div>
+              </div>
+              <div class="kpi-tile headline">
+                <div class="kpi-value">{{ ek.claims.incurred | number: '1.0-0' }}</div>
+                <div class="kpi-label">Incurred (USD)</div>
+              </div>
+              <div class="kpi-tile" [ngClass]="{ bad: (ek.loss_ratio_pct ?? 0) > 100 }">
+                <div class="kpi-value">{{ ek.loss_ratio_pct ?? '—' }}%</div>
+                <div class="kpi-label">Loss Ratio</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Payments</h2>
+            <div class="kpi-row">
+              <div class="kpi-tile good">
+                <div class="kpi-value">{{ ek.payments.paid_count }}</div>
+                <div class="kpi-label">Paid</div>
+              </div>
+              <div class="kpi-tile pending">
+                <div class="kpi-value">{{ ek.payments.pending_payment }}</div>
+                <div class="kpi-label">Pending Payment</div>
+              </div>
+              <div class="kpi-tile headline">
+                <div class="kpi-value">{{ ek.payments.total_paid | number: '1.0-0' }}</div>
+                <div class="kpi-label">Total Paid (USD)</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Liability-specific (UK) -->
+          <div class="card" *ngIf="ek.lob === 'liability'">
+            <h2>Liability Underwriting Mix</h2>
+            <div class="kpi-row">
+              <div class="kpi-tile headline">
+                <div class="kpi-value">{{ ($any(ek.specific).avg_coverage_limit ?? 0) | number: '1.0-0' }}</div>
+                <div class="kpi-label">Avg Coverage Limit (USD)</div>
+              </div>
+            </div>
+            <h3>Occurrence vs Claims-Made</h3>
+            <div class="bar-row" *ngFor="let m of $any(ek.specific).occurrence_mix">
+              <div class="bar-label">{{ m.label }}</div>
+              <div class="bar-track"><div class="bar-fill" [style.width.%]="entityMixBarWidth($any(ek.specific).occurrence_mix, m.cnt)"></div></div>
+              <div class="bar-value">{{ m.cnt }}</div>
+            </div>
+            <h3>Top Industry Classes</h3>
+            <div class="bar-row" *ngFor="let m of $any(ek.specific).industry_mix">
+              <div class="bar-label">{{ m.label }}</div>
+              <div class="bar-track"><div class="bar-fill" [style.width.%]="entityMixBarWidth($any(ek.specific).industry_mix, m.cnt)"></div></div>
+              <div class="bar-value">{{ m.cnt }}</div>
+            </div>
+          </div>
+
+          <!-- Life-specific (Germany) -->
+          <div class="card" *ngIf="ek.lob === 'life'">
+            <h2>Life Underwriting Mix</h2>
+            <div class="kpi-row">
+              <div class="kpi-tile headline">
+                <div class="kpi-value">{{ ($any(ek.specific).total_sum_assured ?? 0) | number: '1.0-0' }}</div>
+                <div class="kpi-label">Sum Assured In-Force (USD)</div>
+              </div>
+              <div class="kpi-tile">
+                <div class="kpi-value">{{ $any(ek.specific).avg_term_years ?? '—' }}</div>
+                <div class="kpi-label">Avg Term (years)</div>
+              </div>
+              <div class="kpi-tile" [ngClass]="{ pending: ($any(ek.specific).smoker_pct ?? 0) > 25 }">
+                <div class="kpi-value">{{ $any(ek.specific).smoker_pct ?? '—' }}%</div>
+                <div class="kpi-label">Smoker Mix</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Property-specific (Belgium) -->
+          <div class="card" *ngIf="ek.lob === 'property'">
+            <h2>Property Underwriting Mix</h2>
+            <div class="kpi-row">
+              <div class="kpi-tile headline">
+                <div class="kpi-value">{{ ($any(ek.specific).total_insured_value ?? 0) | number: '1.0-0' }}</div>
+                <div class="kpi-label">Total Insured Value (USD)</div>
+              </div>
+              <div class="kpi-tile" [ngClass]="{ bad: ($any(ek.specific).flood_zone_pct ?? 0) > 30 }">
+                <div class="kpi-value">{{ $any(ek.specific).flood_zone_pct ?? '—' }}%</div>
+                <div class="kpi-label">Flood Zone Exposure</div>
+              </div>
+            </div>
+            <h3>Construction Type Mix</h3>
+            <div class="bar-row" *ngFor="let m of $any(ek.specific).construction_mix">
+              <div class="bar-label">{{ m.label }}</div>
+              <div class="bar-track"><div class="bar-fill" [style.width.%]="entityMixBarWidth($any(ek.specific).construction_mix, m.cnt)"></div></div>
+              <div class="bar-value">{{ m.cnt }}</div>
+            </div>
+          </div>
+        </section>
+      </ng-container>
+    </main>
+  </ng-container>
+</div>
